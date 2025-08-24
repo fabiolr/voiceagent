@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>AI Voice Assistant</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 40px; background: #f5f5f5; }
+        .container { max-width: 600px; margin: 0 auto; background: white; padding: 40px; border-radius: 8px; }
+        .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 30px; }
+        h1 { color: #333; margin: 0; }
+        .logout-btn { background: #f44336; color: white; padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; text-decoration: none; }
+        .logout-btn:hover { background: #d32f2f; }
+        label { font-weight: bold; margin-top: 15px; display: block; }
+        input, textarea, select { width: 100%; padding: 10px; margin: 5px 0 15px 0; border: 1px solid #ddd; border-radius: 4px; }
+        button { background: #2196f3; color: white; padding: 12px 24px; border: none; border-radius: 4px; cursor: pointer; font-size: 16px; }
+        button:hover { background: #1976d2; }
+        .result { margin-top: 20px; padding: 15px; border-radius: 4px; }
+        .success { background: #e8f5e8; }
+        .error { background: #ffebee; }
+        .config-info { background: #e3f2fd; padding: 15px; border-radius: 4px; margin-bottom: 20px; }
+        .user-info { background: #f3e5f5; padding: 10px; border-radius: 4px; margin-bottom: 20px; text-align: center; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🤖 AI Voice Assistant</h1>
+            <form action="/logout" method="post" style="margin: 0;">
+                <button type="submit" class="logout-btn">Logout</button>
+            </form>
+        </div>
+        
+        <div class="user-info">
+            <strong>Welcome, {{USERNAME}}!</strong> You are logged in to the AI calling system.
+        </div>
+        
+        <div class="config-info">
+            <h3>Current Configuration:</h3>
+            <p><strong>Server:</strong> {{SERVER_IP}}:{{PORT}}</p>
+            <p><strong>Claude Model:</strong> {{CLAUDE_MODEL}}</p>
+            <p><strong>Voice  Model:</strong> {{ELEVENLABS_MODEL}}</p>
+            <p><strong>Voice ID:</strong> {{ELEVENLABS_VOICE_ID}}</p>
+            <p><strong>Available Numbers:</strong> {{AVAILABLE_NUMBERS}} configured</p>
+        </div>
+        
+        <p>Enter a phone number and instruction. After clicking "Make Call", you'll be redirected to a chat interface where you can monitor and assist the AI during the call.</p>
+        
+        <form id="callForm">
+            <label>From Number:</label>
+            <select id="fromNumber" required>
+                <option value="">Loading phone numbers...</option>
+            </select>
+            
+            <label>To Phone Number:</label>
+            <input type="text" id="phoneNumber" placeholder="+1234567890" required>
+            
+            <label>Instruction for AI:</label>
+            <textarea id="instruction" rows="4" placeholder="Call this person and ask them about..." required></textarea>
+            
+            <button type="submit">Make Call & Open Chat</button>
+        </form>
+        
+        <div id="result" style="display: none;"></div>
+    </div>
+
+    <script>
+        // Load available phone numbers on page load
+        async function loadPhoneNumbers() {
+            try {
+                const response = await fetch('/api/phone-numbers');
+                const data = await response.json();
+                const fromNumberSelect = document.getElementById('fromNumber');
+                
+                fromNumberSelect.innerHTML = '';
+                
+                data.numbers.forEach(num => {
+                    const option = document.createElement('option');
+                    option.value = num.number;
+                    option.textContent = num.label + ' (' + num.number + ')';
+                    fromNumberSelect.appendChild(option);
+                });
+                
+                // Select first option by default
+                if (data.numbers.length > 0) {
+                    fromNumberSelect.value = data.numbers[0].number;
+                }
+            } catch (error) {
+                console.error('Failed to load phone numbers:', error);
+                const fromNumberSelect = document.getElementById('fromNumber');
+                fromNumberSelect.innerHTML = '<option value="">Error loading numbers</option>';
+            }
+        }
+
+        document.getElementById('callForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const fromNumber = document.getElementById('fromNumber').value;
+            const phoneNumber = document.getElementById('phoneNumber').value;
+            const instruction = document.getElementById('instruction').value;
+            if (!fromNumber) {
+                alert('Please select a from number');
+                return;
+            }
+            
+            try {
+                const response = await fetch('/make-call', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ fromNumber: fromNumber, phoneNumber: phoneNumber, instruction: instruction })
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    // Redirect to chat interface
+                    window.location.href = data.redirectUrl;
+                } else {
+                    resultDiv.innerHTML = '<p style="color: red;">Error: ' + (data.error || 'Unknown error') + '</p>';
+                    resultDiv.className = 'result error';
+                    resultDiv.style.display = 'block';
+                }
+            } catch (error) {
+                resultDiv.innerHTML = '<p style="color: red;">Error: ' + error.message + '</p>';
+                resultDiv.className = 'result error';
+                resultDiv.style.display = 'block';
+            }
+        });
+        
+        // Load phone numbers when page loads
+        loadPhoneNumbers();
+    </script>
+</body>
+</html>

@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>AI Call Assistant - {{CALL_SID}}</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; background: #f5f5f5; }
+        .container { max-width: 800px; margin: 0 auto; }
+        .call-info { background: white; padding: 20px; border-radius: 8px; margin-bottom: 20px; }
+        .chat-container { background: white; border-radius: 8px; height: 400px; display: flex; flex-direction: column; }
+        .chat-messages { flex: 1; padding: 20px; overflow-y: auto; border-bottom: 1px solid #eee; }
+        .message { margin-bottom: 15px; padding: 10px; border-radius: 8px; }
+        .message.system { background: #e3f2fd; }
+        .message.person { background: #f3e5f5; }
+        .message.ai { background: #e8f5e8; }
+        .message.admin { background: #fff3e0; }
+        .message.question { background: #ffebee; border-left: 4px solid #f44336; font-weight: bold; }
+        .input-area { padding: 20px; display: flex; gap: 10px; }
+        .input-area input { flex: 1; padding: 10px; border: 1px solid #ddd; border-radius: 4px; }
+        .input-area button { padding: 10px 20px; background: #2196f3; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        .input-area button:hover { background: #1976d2; }
+        .input-area button:disabled { background: #ccc; cursor: not-allowed; }
+        .status { padding: 10px; text-align: center; font-weight: bold; }
+        .status.active { background: #4caf50; color: white; }
+        .status.waiting { background: #ff9800; color: white; animation: pulse 1s infinite; }
+        .status.ended { background: #9e9e9e; color: white; }
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.7; } 100% { opacity: 1; } }
+        .timestamp { font-size: 0.8em; color: #666; margin-left: 10px; }
+        .back-link { display: inline-block; margin-bottom: 20px; color: #2196f3; text-decoration: none; }
+        .back-link:hover { text-decoration: underline; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <a href="/" class="back-link">← Back to Main Page</a>
+        
+        <div class="call-info">
+            <h1>🤖 AI Call Assistant</h1>
+            <p><strong>Call ID:</strong> {{CALL_SID}}</p>
+            <p><strong>Phone:</strong> {{PHONE_NUMBER}}</p>
+            <p><strong>From:</strong> {{FROM_NUMBER}}</p>
+            <p><strong>Instruction:</strong> {{INSTRUCTION}}</p>
+            <p><strong>Status:</strong> <span id="callStatusText">{{STATUS}}</span></p>
+        </div>
+        
+        <div class="chat-container">
+            <div class="status active" id="callStatus">Call Initiated - Connecting...</div>
+            <div class="chat-messages" id="chatMessages">
+                <div class="message system">Call initiated. Waiting for connection... <span class="timestamp">{{TIMESTAMP}}</span></div>
+            </div>
+            <div class="input-area">
+                <input type="text" id="messageInput" placeholder="Waiting for AI to ask for help..." disabled>
+                <button id="sendButton" onclick="sendMessage()" disabled>Send</button>
+                <button onclick="endCall()" style="background: #f44336;">End Call</button>
+                <button onclick="refreshPage()" style="background: #666;">Refresh</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let ws = null;
+        const chatMessages = document.getElementById('chatMessages');
+        const messageInput = document.getElementById('messageInput');
+        const sendButton = document.getElementById('sendButton');
+        const callStatus = document.getElementById('callStatus');
+        const callStatusText = document.getElementById('callStatusText');
+        const callSid = '{{CALL_SID}}';
+        
+        let waitingForInput = false;
+        let connectionAttempts = 0;
+        const maxConnectionAttempts = 5;
+
+        // Create audio context for notification sounds
+        let audioContext = null;
+        
+        function initAudio() {
+            if (!audioContext) {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            }
+        }
+        
+        function playNotificationSound() {
+            if (!audioContext) initAudio();
+            
+            // Create a notification "ding" sound
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+            
+            oscillator.frequency.setValueAtTime(800, audioContext.currentTime);
+            oscillator.frequency.exponentialRampToValueAtTime(600, audioContext.currentTime + 0.1);
+            
+            gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.5);
+            
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(audioContext.currentTime + 0.5);
+            
+            // Play a second "ding" for emphasis
+            setTimeout(() => {
+                const oscillator2 = audioContext.createOscillator();
+                const gainNode2 = audioContext.createGain();
+                
+                oscillator2.connect(gainNode2);
+                gainNode2.connect(audioContext.destination);
+                
+                oscillator2.frequency.setValueAtTime(600, audioContext.currentTime);
+                oscillator2.frequency.exponentialRampToValueAtTime(800, audioContext.currentTime + 0.1);
+                
+                gainNode2.gain.setValueAtTime(0.3, audioContext.currentTime);
+                gainNode2.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.5);
+                
+                oscillator2.start(audioContext.currentTime);
+                oscillator2.stop(audioContext.currentTime + 0.5);
+            }, 200);
+        }
+
+        function connectWebSocket() {
+            if (connectionAttempts >= maxConnectionAttempts) {
+                addMessage('system', 'Failed to connect to AI assistant after multiple attempts. Please refresh the page.');
+                return;
+            }
+            
+            connectionAttempts++;
+            
+            try {
+                ws = new WebSocket('ws://{{SERVER_IP}}:{{WEBSOCKET_PORT}}');
+                
+                ws.onopen = () => {
+                    console.log('Connected to AI assistant');
+                    connectionAttempts = 0;
+                    addMessage('system', 'Connected to AI assistant');
+                };
+
+                ws.onmessage = (event) => {
+                    try {
+                        const data = JSON.parse(event.data);
+                        console.log('Received:', data);
+                        
+                        if (data.callSid !== callSid) return; // Only show messages for this call
+                        
+                        switch(data.type) {
+                            case 'call_started':
+                                addMessage('system', data.message);
+                                callStatus.textContent = 'Call Connected - AI is speaking';
+                                callStatus.className = 'status active';
+                                callStatusText.textContent = 'connected';
+                                break;
+                                
+                            case 'speech_received':
+                                addMessage('person', data.message);
+                                break;
+                                
+                            case 'ai_response':
+                                addMessage('ai', data.message);
+                                break;
+                                
+                            case 'need_input':
+                                addMessage('question', '🚨 AI needs your help: ' + data.question);
+                                callStatus.textContent = 'WAITING FOR YOUR INPUT - AI is on hold';
+                                callStatus.className = 'status waiting';
+                                callStatusText.textContent = 'waiting for input';
+                                messageInput.placeholder = 'Type your response here...';
+                                messageInput.disabled = false;
+                                sendButton.disabled = false;
+                                messageInput.focus();
+                                waitingForInput = true;
+                                
+                                // Play notification sound
+                                playNotificationSound();
+                                
+                                // Show browser notification if supported
+                                if (Notification.permission === 'granted') {
+                                    new Notification('AI needs your help!', {
+                                        body: data.question,
+                                        icon: '🤖'
+                                    });
+                                }
+                                break;
+                        }
+                    } catch (error) {
+                        console.error('Error parsing WebSocket message:', error);
+                    }
+                };
+
+                ws.onclose = () => {
+                    console.log('WebSocket connection closed');
+                    addMessage('system', 'Connection lost. Attempting to reconnect...');
+                    
+                    // Try to reconnect after a delay
+                    setTimeout(() => {
+                        if (connectionAttempts < maxConnectionAttempts) {
+                            connectWebSocket();
+                        }
+                    }, 2000);
+                };
+
+                ws.onerror = (error) => {
+                    console.error('WebSocket error:', error);
+                    addMessage('system', 'Connection error. Retrying...');
+                };
+                
+            } catch (error) {
+                console.error('Failed to create WebSocket:', error);
+                setTimeout(() => {
+                    if (connectionAttempts < maxConnectionAttempts) {
+                        connectWebSocket();
+                    }
+                }, 2000);
+            }
+        }
+
+        function addMessage(type, text) {
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'message ' + type;
+            
+            const timestamp = document.createElement('span');
+            timestamp.className = 'timestamp';
+            timestamp.textContent = new Date().toLocaleTimeString();
+            
+            messageDiv.textContent = text;
+            messageDiv.appendChild(timestamp);
+            
+            chatMessages.appendChild(messageDiv);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        function sendMessage() {
+            const message = messageInput.value.trim();
+            if (!message || !ws || ws.readyState !== WebSocket.OPEN) return;
+            
+            addMessage('admin', 'You: ' + message);
+            
+            try {
+                ws.send(JSON.stringify({
+                    type: 'admin_response',
+                    callSid: callSid,
+                    message: message
+                }));
+                
+                messageInput.value = '';
+                messageInput.disabled = true;
+                sendButton.disabled = true;
+                messageInput.placeholder = 'Waiting for AI to ask for help...';
+                callStatus.textContent = 'Call Resumed - AI continuing conversation';
+                callStatus.className = 'status active';
+                callStatusText.textContent = 'active';
+                waitingForInput = false;
+            } catch (error) {
+                console.error('Failed to send message:', error);
+                addMessage('system', 'Failed to send message. Connection may be lost.');
+            }
+        }
+
+        function endCall() {
+            if (confirm('Are you sure you want to end this call?')) {
+                fetch('/end-call/' + callSid, { method: 'POST' })
+                    .then(response => response.json())
+                    .then(data => {
+                        if (data.success) {
+                            addMessage('system', 'Call ended successfully');
+                            callStatus.textContent = 'Call Ended';
+                            callStatus.className = 'status ended';
+                            messageInput.disabled = true;
+                            sendButton.disabled = true;
+                        } else {
+                            addMessage('system', 'Failed to end call: ' + (data.error || 'Unknown error'));
+                        }
+                    })
+                    .catch(error => {
+                        addMessage('system', 'Error ending call: ' + error.message);
+                    });
+            }
+        }
+
+        function refreshPage() {
+            window.location.reload();
+        }
+
+        // Allow Enter key to send message
+        messageInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter' && !sendButton.disabled) {
+                sendMessage();
+            }
+        });
+
+        // Request notification permission
+        if (Notification.permission === 'default') {
+            Notification.requestPermission();
+        }
+
+        // Initialize audio on first user interaction
+        document.addEventListener('click', initAudio, { once: true });
+
+        // Start WebSocket connection
+        connectWebSocket();
+        
+        // Periodically check if we need to reconnect
+        setInterval(() => {
+            if (!ws || ws.readyState === WebSocket.CLOSED) {
+                if (connectionAttempts < maxConnectionAttempts) {
+                    connectWebSocket();
+                }
+            }
+        }, 10000);
+    </script>
+</body>
+</html>
